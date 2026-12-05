@@ -385,6 +385,33 @@ test('browser origins are rejected unless explicitly allowed', async (t) => {
   trusted.close();
 });
 
+test('auth token is accepted from the Bearer header and the token or tkn query parameters', async (t) => {
+  const fixture = await startFixture();
+  t.after(fixture.close);
+  fixture.server.config.auth.token = 'secret-token';
+  const origin = 'vscode-file://vscode-app';
+  fixture.server.config.listener.allowedOrigins.push(origin);
+
+  await assert.rejects(connectRawWebSocket(fixture.url, origin), /HTTP 401/);
+  await assert.rejects(connectRawWebSocket(`${fixture.url}?tkn=wrong-token`, origin), /HTTP 401/);
+  await assert.rejects(connectRawWebSocket(`${fixture.url}?token=wrong-token`, origin), /HTTP 401/);
+
+  for (const url of [`${fixture.url}?token=secret-token`, `${fixture.url}?tkn=secret-token`]) {
+    const socket = await connectRawWebSocket(url, origin);
+    socket.close();
+  }
+  const bearer = await new Promise<WebSocket>((resolve, reject) => {
+    const socket = new WebSocket(fixture.url, { origin, headers: { authorization: 'Bearer secret-token' } });
+    socket.once('open', () => resolve(socket));
+    socket.once('unexpected-response', (_request, response) => {
+      reject(new Error(`HTTP ${response.statusCode}`));
+      response.resume();
+    });
+    socket.once('error', reject);
+  });
+  bearer.close();
+});
+
 test('protocol negotiation accepts compatible versions and rejects malformed or unsupported versions', async (t) => {
   const fixture = await startFixture();
   t.after(fixture.close);
