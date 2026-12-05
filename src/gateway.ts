@@ -229,7 +229,10 @@ export class GatewayServer {
     const expected = this.config.auth.token;
     if (!expected) return true;
     const header = request.headers.authorization;
-    const actual = header?.startsWith('Bearer ') ? header.slice(7) : url.searchParams.get('token');
+    // VS Code sends its remote agent host connection token as `tkn`.
+    const actual = header?.startsWith('Bearer ')
+      ? header.slice(7)
+      : url.searchParams.get('token') ?? url.searchParams.get('tkn');
     if (!actual) return false;
     const expectedBytes = Buffer.from(expected);
     const actualBytes = Buffer.from(actual);

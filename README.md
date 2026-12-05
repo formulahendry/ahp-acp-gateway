@@ -279,8 +279,10 @@ AHP-ACP Gateway is a protocol bridge, not a sandbox.
   Set `listener.allowAnyOrigin` to `false` and configure exact
   `listener.allowedOrigins` for stricter deployments.
 - Authentication tokens can be supplied through the standard HTTP Bearer
-  authorization header or the WebSocket `token` query parameter. Query tokens
-  should only be used over TLS because URLs may be logged.
+  authorization header, the WebSocket `token` query parameter, or the `tkn`
+  query parameter that VS Code uses for the `connectionToken` of a
+  `chat.remoteAgentHosts` entry. Query tokens should only be used over TLS
+  because URLs may be logged.
 - Permission requests are never auto-approved.
 - Provider stderr remains server-side; clients receive only a correlation
   reference and safe guidance.
