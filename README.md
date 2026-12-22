@@ -194,9 +194,13 @@ session for that provider.
 | `hermes` | Hermes Agent | `hermes acp` |
 | `kimi` | Kimi CLI | `kimi acp` |
 | `pi` | Pi ACP | `npx --yes pi-acp` |
+| `rovo` | Rovo CLI | `rovo acp` |
 
-Kiro, Hermes, and Kimi must already be installed on `PATH`. Other providers can
-also require their own authentication. For example:
+Kiro, Hermes, Kimi, and [Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta)
+must already be on the gateway host's `PATH`. For Rovo, install the standalone
+CLI and run `rovo login` as the user running the gateway.
+
+Other providers can also require their own authentication. For example:
 
 ```sh
 npx --yes @qoder-ai/qodercli login
