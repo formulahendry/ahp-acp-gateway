@@ -1234,7 +1234,11 @@ test('zero-config defaults advertise safe built-ins without starting providers',
   );
   config.listener.port = 0;
   config.database.path = join(directory, 'gateway.db');
-  assert.equal(config.providers.length, 13);
+  const rovo = config.providers.find((provider) => provider.id === 'rovo');
+  assert.ok(rovo);
+  assert.equal(rovo.command, 'rovo');
+  assert.deepEqual(rovo.args, ['acp']);
+  assert.equal(config.providers.length, 14);
   assert.equal(config.listener.allowAnyOrigin, true);
   assert.deepEqual(
     config.providers.map((provider) => provider.id),
@@ -1252,6 +1256,7 @@ test('zero-config defaults advertise safe built-ins without starting providers',
       'hermes',
       'kimi',
       'pi',
+      'rovo',
     ],
   );
   for (const provider of config.providers) {
@@ -1274,7 +1279,8 @@ test('zero-config defaults advertise safe built-ins without starting providers',
     assert.equal(server.adapters.size, 0);
     const root = server.store.getSnapshot('ahp-root://')?.state;
     assert.ok(root && 'agents' in root);
-    assert.equal(root.agents.length, 13);
+    assert.equal(root.agents.length, config.providers.length);
+    assert.equal(root.agents.find((agent) => agent.provider === 'rovo')?.displayName, 'Rovo CLI');
     assert.deepEqual(root.agents[0]?.models, [{
       id: 'default',
       provider: 'copilot',
@@ -1345,7 +1351,7 @@ test('provider overlays merge, override, add, and disable by id', () => {
     '/custom/codex',
   );
   assert.equal(config.providers.find((provider) => provider.id === 'custom')?.command, 'custom-agent');
-  assert.equal(config.providers.length, 13);
+  assert.equal(config.providers.length, 14);
 });
 
 test('missing provider commands surface installation guidance', async (t) => {

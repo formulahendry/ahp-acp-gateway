@@ -155,6 +155,17 @@
       "args": ["--yes", "pi-acp"],
       "startupTimeoutMs": 120000,
       "installHint": "Run npm install --global pi-acp, or keep the default lazy npx launcher."
+    },
+    {
+      "id": "rovo",
+      "enabled": true,
+      "displayName": "Rovo CLI",
+      "description": "Atlassian Rovo CLI in ACP mode.",
+      "command": "rovo",
+      "args": ["acp"],
+      "startupTimeoutMs": 30000,
+      "installHint": "Install Rovo CLI and ensure rovo is available on PATH.",
+      "authHint": "Run rovo login in a terminal on the gateway host."
     }
   ]
 }
