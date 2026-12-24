@@ -993,7 +993,9 @@ export class GatewayServer {
         emit: (action) => {
           const envelope = this.store.apply(chatResource, action);
           this.broadcastAction(envelope);
-          this.syncChatSummary(chat.session, chatResource, action);
+          if (action.type !== ActionType.ChatDelta && action.type !== ActionType.ChatReasoning) {
+            this.syncChatSummary(chat.session, chatResource, action);
+          }
           if (
             action.type === ActionType.ChatToolCallComplete
             || action.type === ActionType.ChatTurnComplete
@@ -2191,21 +2193,28 @@ export class GatewayServer {
   private syncChatSummary(sessionResource: string, chatResource: string, trigger?: StateAction): void {
     const chat = this.store.getChat(chatResource);
     if (!chat) return;
-    const previousChatStatus = this.store
-      .getSession(sessionResource)
-      ?.state.chats.find((item) => item.resource === chatResource)?.status;
-    const modifiedAt = new Date().toISOString();
-    const envelope = this.store.apply(sessionResource, {
-      type: ActionType.SessionChatUpdated,
-      chat: chatResource,
-      changes: {
-        status: chat.state.status,
-        activity: chat.state.activity,
-        modifiedAt,
-      },
-    } as StateAction);
-    this.broadcastAction(envelope);
-    this.syncSessionReadFlag(sessionResource, previousChatStatus, chat.state.status, trigger);
+    const currentSession = this.store.getSession(sessionResource);
+    const existingSummary = currentSession?.state.chats.find((item) => item.resource === chatResource);
+    const previousChatStatus = existingSummary?.status;
+    const modifiedAt = chat.state.modifiedAt ?? existingSummary?.modifiedAt ?? new Date().toISOString();
+    const summaryChanged = !existingSummary
+      || existingSummary.status !== chat.state.status
+      || existingSummary.activity !== chat.state.activity
+      || existingSummary.modifiedAt !== modifiedAt;
+    if (summaryChanged) {
+      const envelope = this.store.apply(sessionResource, {
+        type: ActionType.SessionChatUpdated,
+        chat: chatResource,
+        changes: {
+          status: chat.state.status,
+          activity: chat.state.activity,
+          modifiedAt,
+        },
+      } as StateAction);
+      this.broadcastAction(envelope);
+    }
+    const readFlagChanged = this.syncSessionReadFlag(sessionResource, previousChatStatus, chat.state.status, trigger);
+    if (!summaryChanged && !readFlagChanged) return;
     const session = this.store.getSession(sessionResource);
     if (session) {
       const defaultChatSummary = session.state.chats.find(
@@ -2245,25 +2254,26 @@ export class GatewayServer {
     previousChatStatus: SessionStatus | undefined,
     nextChatStatus: SessionStatus,
     trigger: StateAction | undefined,
-  ): void {
+  ): boolean {
     const wasRead = ((previousChatStatus ?? SessionStatus.Idle) & SessionStatus.IsRead) !== 0;
     const isRead = (nextChatStatus & SessionStatus.IsRead) !== 0;
-    if (wasRead === isRead && !(isRead && trigger?.type === ActionType.ChatIsReadChanged)) return;
+    if (wasRead === isRead && !(isRead && trigger?.type === ActionType.ChatIsReadChanged)) return false;
     const session = this.store.getSession(sessionResource);
-    if (!session) return;
+    if (!session) return false;
     const sessionRead = (session.state.status & SessionStatus.IsRead) !== 0;
-    if (sessionRead === isRead) return;
+    if (sessionRead === isRead) return false;
     if (isRead) {
       // A redundant read keeps a multi-chat session unread.
       const chats = session.state.chats;
-      if (wasRead && chats.length > 1) return;
-      if (!chats.every((item) => (((item.status ?? SessionStatus.Idle) & SessionStatus.IsRead) !== 0))) return;
+      if (wasRead && chats.length > 1) return false;
+      if (!chats.every((item) => (((item.status ?? SessionStatus.Idle) & SessionStatus.IsRead) !== 0))) return false;
     }
     const envelope = this.store.apply(sessionResource, {
       type: ActionType.SessionIsReadChanged,
       isRead,
     } as StateAction);
     this.broadcastAction(envelope);
+    return true;
   }
 
   private resolveProvider(value: unknown): ProviderConfig {

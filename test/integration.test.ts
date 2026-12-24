@@ -371,6 +371,188 @@ test('chat read state keeps the session read flag in sync', async (t) => {
   assert.equal(sessionStatus() & SessionStatus.IsRead, 0);
 });
 
+test('duplicate chat/isReadChanged keeps modifiedAt stable and skips redundant summary updates', async (t) => {
+  const fixture = await startFixture();
+  t.after(fixture.close);
+  const client = await connectClient(fixture.url, 'read-dedupe');
+  t.after(() => client.shutdown());
+  const { session, chat } = await createSession(client, 'read-dedupe');
+  const chatSub = (await client.subscribe(chat)).subscription;
+  const sessionSub = (await client.subscribe(session)).subscription;
+  const rootSub = client.attachSubscription('ahp-root://');
+
+  const summaryEvents: Array<{ modifiedAt: string | undefined; status: number | undefined }> = [];
+  const sessionChatUpdates: Array<{ modifiedAt: string | undefined; status: number | undefined }> = [];
+  const pumpRoot = (async () => {
+    try {
+      for (;;) {
+        const event = await rootSub.next();
+        if (event.done) return;
+        if (event.value.type === 'sessionSummaryChanged' && event.value.params.session === session) {
+          summaryEvents.push({
+            modifiedAt: event.value.params.changes.modifiedAt,
+            status: event.value.params.changes.status,
+          });
+        }
+      }
+    } catch {
+      // Subscription closed on teardown.
+    }
+  })();
+  const pumpSession = (async () => {
+    try {
+      for (;;) {
+        const event = await sessionSub.next();
+        if (event.done) return;
+        if (event.value.type === 'action' && event.value.params.action.type === ActionType.SessionChatUpdated) {
+          const changes = (event.value.params.action as { changes?: { modifiedAt?: string; status?: number } }).changes;
+          sessionChatUpdates.push({ modifiedAt: changes?.modifiedAt, status: changes?.status });
+        }
+      }
+    } catch {
+      // Subscription closed on teardown.
+    }
+  })();
+  t.after(async () => {
+    await rootSub.close();
+    await sessionSub.close();
+    await Promise.all([pumpRoot, pumpSession]);
+  });
+
+  const chatModifiedAt = fixture.server.store.getChat(chat)?.state.modifiedAt;
+  assert.ok(chatModifiedAt);
+
+  // Ensure wall clock advances past the chat's initial modifiedAt.
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  summaryEvents.length = 0;
+  sessionChatUpdates.length = 0;
+  client.dispatch(chat, { type: ActionType.ChatIsReadChanged, isRead: true } as StateAction);
+  await waitForCondition(() => summaryEvents.length > 0 && sessionChatUpdates.length > 0);
+  assert.equal(summaryEvents[0]?.modifiedAt, chatModifiedAt);
+  assert.equal(sessionChatUpdates[0]?.modifiedAt, chatModifiedAt);
+  assert.equal(fixture.server.store.getSession(session)?.state.chats[0]?.modifiedAt, chatModifiedAt);
+
+  const serverSeqAfterFirst = fixture.server.store.serverSeq;
+  const summariesAfterFirst = summaryEvents.length;
+  const updatesAfterFirst = sessionChatUpdates.length;
+
+  // Dispatching an identical read toggle must not fabricate a new modifiedAt or emit summary updates.
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  client.dispatch(chat, { type: ActionType.ChatIsReadChanged, isRead: true } as StateAction);
+  await nextAction(chatSub, (item) => item.action.type === ActionType.ChatIsReadChanged);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  assert.equal(sessionChatUpdates.length, updatesAfterFirst);
+  assert.equal(summaryEvents.length, summariesAfterFirst);
+  assert.equal(fixture.server.store.serverSeq, serverSeqAfterFirst + 1);
+  assert.equal(fixture.server.store.getSession(session)?.state.chats[0]?.modifiedAt, chatModifiedAt);
+});
+
+test('streaming chat deltas do not trigger session/chatUpdated or root summary broadcasts', async (t) => {
+  const fixture = await startFixture();
+  t.after(fixture.close);
+  const client = await connectClient(fixture.url, 'streaming-summary');
+  t.after(() => client.shutdown());
+  const { session, chat } = await createSession(client, 'streaming-summary');
+  const chatSub = (await client.subscribe(chat)).subscription;
+  const sessionSub = (await client.subscribe(session)).subscription;
+
+  let chatUpdatedDuringDelta = 0;
+  let deltaCount = 0;
+  const pumpChat = (async () => {
+    try {
+      for (;;) {
+        const event = await chatSub.next();
+        if (event.done) return;
+        if (event.value.type === 'action' && (
+          event.value.params.action.type === ActionType.ChatDelta
+          || event.value.params.action.type === ActionType.ChatReasoning
+        )) {
+          deltaCount++;
+        }
+        if (event.value.type === 'action' && event.value.params.action.type === ActionType.ChatTurnComplete) {
+          return;
+        }
+      }
+    } catch {
+      // Subscription closed on teardown.
+    }
+  })();
+  const pumpSession = (async () => {
+    try {
+      for (;;) {
+        const event = await sessionSub.next();
+        if (event.done) return;
+        if (
+          deltaCount > 0
+          && event.value.type === 'action'
+          && event.value.params.action.type === ActionType.SessionChatUpdated
+        ) {
+          chatUpdatedDuringDelta++;
+        }
+      }
+    } catch {
+      // Subscription closed on teardown.
+    }
+  })();
+  t.after(async () => {
+    await sessionSub.close();
+    await pumpSession;
+  });
+
+  client.dispatch(chat, userTurn(crypto.randomUUID(), 'hello'));
+  await pumpChat;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  assert.ok(deltaCount > 0, 'expected fake agent to stream at least one delta/reasoning chunk');
+  assert.ok(chatUpdatedDuringDelta <= 1, `expected no per-delta session/chatUpdated, saw ${chatUpdatedDuringDelta} for ${deltaCount} deltas`);
+});
+
+test('getChat skips selecting state_json when dirtyChats holds the live state', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ahp-acp-dirty-getchat-'));
+  try {
+    const database = join(dir, 'gateway.db');
+    const store = new GatewayStore(database, 100);
+    store.ensureRoot({ agents: [], activeSessions: 0 });
+    const now = new Date().toISOString();
+    const session = storedSession('ahp-session:/dirty-read', 'ahp-chat:/dirty-read', now);
+    const chat = storedChat(session.resource, 'ahp-chat:/dirty-read', now);
+    store.createSession(session, chat);
+    store.apply(chat.resource, userTurn('turn-dirty', 'hello'));
+    store.apply(chat.resource, {
+      type: ActionType.ChatResponsePart,
+      turnId: 'turn-dirty',
+      part: { kind: ResponsePartKind.Markdown, id: 'part-dirty', content: '' },
+    } as StateAction);
+    store.apply(chat.resource, {
+      type: ActionType.ChatDelta,
+      turnId: 'turn-dirty',
+      partId: 'part-dirty',
+      content: 'in-memory',
+    } as StateAction);
+
+    const db = (store as unknown as { db: DatabaseSync }).db;
+    const originalPrepare = db.prepare.bind(db);
+    const executedSql: string[] = [];
+    db.prepare = ((sql: string) => {
+      executedSql.push(sql);
+      return originalPrepare(sql);
+    }) as typeof db.prepare;
+
+    const live = store.getChat(chat.resource);
+    db.prepare = originalPrepare;
+
+    assert.ok(live);
+    assert.equal((live.state.activeTurn?.responseParts[0] as any)?.content, 'in-memory');
+    assert.ok(executedSql.length > 0);
+    assert.equal(executedSql.some((sql) => sql.includes('state_json')), false);
+    store.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('browser origins are rejected unless explicitly allowed', async (t) => {
   const fixture = await startFixture();
   t.after(fixture.close);
