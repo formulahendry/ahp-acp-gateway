@@ -422,17 +422,31 @@ export class GatewayStore {
   }
 
   getChat(uri: string): StoredChat | undefined {
+    const dirtyState = this.dirtyChats.get(uri);
+    if (dirtyState) {
+      const row = this.db.prepare(
+        `SELECT resource, session_uri, binding_json FROM chats WHERE resource=?`,
+      ).get(uri) as
+        | { resource: string; session_uri: string; binding_json: string | null }
+        | undefined;
+      if (!row) return undefined;
+      return {
+        resource: row.resource,
+        session: row.session_uri,
+        state: dirtyState,
+        binding: row.binding_json ? JSON.parse(row.binding_json) as AcpBinding : undefined,
+      };
+    }
     const row = this.db.prepare(
       `SELECT resource, session_uri, state_json, binding_json FROM chats WHERE resource=?`,
     ).get(uri) as
       | { resource: string; session_uri: string; state_json: string; binding_json: string | null }
       | undefined;
     if (!row) return undefined;
-    const dirtyState = this.dirtyChats.get(uri);
     return {
       resource: row.resource,
       session: row.session_uri,
-      state: dirtyState ?? (JSON.parse(row.state_json) as ChatState),
+      state: JSON.parse(row.state_json) as ChatState,
       binding: row.binding_json ? JSON.parse(row.binding_json) as AcpBinding : undefined,
     };
   }
