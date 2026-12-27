@@ -655,6 +655,7 @@ test('prompt timeout evicts the process and isolates late notifications from the
   t.after(fixture.close);
   const provider = fixture.server.config.providers[0]!;
   provider.requestTimeoutMs = 100;
+  provider.installHint = 'Install the test provider first.';
   provider.shutdownTimeoutMs = 100;
   const client = await connectClient(fixture.url, 'prompt-timeout-client');
   t.after(() => client.shutdown());
@@ -662,8 +663,10 @@ test('prompt timeout evicts the process and isolates late notifications from the
   const subscription = (await client.subscribe(chat)).subscription;
   const timedOutTurn = crypto.randomUUID();
   client.dispatch(chat, userTurn(timedOutTurn, 'late'));
-  await nextAction(subscription, (item) =>
+  const failure = await nextAction(subscription, (item) =>
     item.action.type === ActionType.ChatError && item.action.turnId === timedOutTurn);
+  assert.match(JSON.stringify(failure), /longer than 100 ms \(requestTimeoutMs\)/);
+  assert.doesNotMatch(JSON.stringify(failure), /Install the test provider first/);
   await waitForCondition(() => fixture.server.adapters.size === 0);
 
   provider.requestTimeoutMs = 10_000;
@@ -1107,6 +1110,19 @@ test('invalid actions and unsupported methods fail explicitly', async (t) => {
     }),
     /Method not implemented/,
   );
+});
+
+test('configuration rejects timeouts that overflow Node timers', () => {
+  const config = (timeouts: object) => ({
+    version: 1,
+    listener: { host: '127.0.0.1', port: 8765, tlsTerminated: false },
+    database: { path: 'gateway.db' },
+    providers: [{ id: 'fake', displayName: 'Fake', command: 'fake', ...timeouts }],
+  });
+  for (const name of ['startupTimeoutMs', 'requestTimeoutMs', 'shutdownTimeoutMs']) {
+    assert.doesNotThrow(() => validateConfig(config({ [name]: 2_147_483_647 })));
+    assert.throws(() => validateConfig(config({ [name]: 2_147_483_648 })), /between 1 and 2147483647/);
+  }
 });
 
 test('configuration enforces remote authentication and redacts secrets', () => {

@@ -323,7 +323,11 @@ class AcpV1Process implements AcpAdapter {
       if (this.cancelRequested) return;
       if (this.invalidated && requestStarted && !timedOut) return;
       const clientError = timedOut
-        ? this.reportFailure('timed out while processing a prompt')
+        ? this.reportFailure(
+            'timed out while processing a prompt',
+            undefined,
+            `The prompt took longer than ${this.provider.requestTimeoutMs} ms (requestTimeoutMs).`,
+          )
         : this.reportFailure('failed while processing a prompt', error);
       this.callbacks.emit({
         type: ActionType.ChatError,
@@ -948,13 +952,12 @@ class AcpV1Process implements AcpAdapter {
     return this.currentTurn;
   }
 
-  private reportFailure(detail: string, cause?: unknown): Error {
+  private reportFailure(detail: string, cause?: unknown, hint = this.provider.installHint): Error {
     const correlationId = crypto.randomUUID();
     const causeMessage = cause ? `: ${asError(cause).message}` : '';
     const stderr = this.stderrTail ? `\nstderr tail:\n${this.stderrTail}` : '';
     console.error(`[${correlationId}] ACP provider ${this.provider.displayName} (${this.provider.id}) ${detail}${causeMessage}${stderr}`);
-    const hint = this.provider.installHint ? ` ${this.provider.installHint}` : '';
-    return new Error(`ACP provider ${this.provider.displayName} (${this.provider.id}) failed (reference ${correlationId}).${hint}`);
+    return new Error(`ACP provider ${this.provider.displayName} (${this.provider.id}) failed (reference ${correlationId}).${hint ? ` ${hint}` : ''}`);
   }
 
   private reportStartupFailure(cause: unknown): Error {

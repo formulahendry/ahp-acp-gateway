@@ -99,16 +99,19 @@ function parseBundledDefaultConfig(raw: unknown, home: string): GatewayConfig {
       rawProviderDefaults.startupTimeoutMs,
       `${source}.providerDefaults.startupTimeoutMs`,
       1,
+      MAX_TIMEOUT_MS,
     ),
     requestTimeoutMs: requireInteger(
       rawProviderDefaults.requestTimeoutMs,
       `${source}.providerDefaults.requestTimeoutMs`,
       1,
+      MAX_TIMEOUT_MS,
     ),
     shutdownTimeoutMs: requireInteger(
       rawProviderDefaults.shutdownTimeoutMs,
       `${source}.providerDefaults.shutdownTimeoutMs`,
       1,
+      MAX_TIMEOUT_MS,
     ),
     stderrTailBytes: requireInteger(
       rawProviderDefaults.stderrTailBytes,
@@ -186,16 +189,19 @@ function resolveProviderDefaults(
       value.startupTimeoutMs,
       defaults.startupTimeoutMs,
       1,
+      MAX_TIMEOUT_MS,
     ),
     requestTimeoutMs: optionalInteger(
       value.requestTimeoutMs,
       defaults.requestTimeoutMs,
       1,
+      MAX_TIMEOUT_MS,
     ),
     shutdownTimeoutMs: optionalInteger(
       value.shutdownTimeoutMs,
       defaults.shutdownTimeoutMs,
       1,
+      MAX_TIMEOUT_MS,
     ),
     stderrTailBytes: optionalInteger(
       value.stderrTailBytes,
@@ -360,16 +366,19 @@ function resolveProvider(
       provider.startupTimeoutMs,
       existing?.startupTimeoutMs ?? providerDefaults.startupTimeoutMs,
       1,
+      MAX_TIMEOUT_MS,
     ),
     requestTimeoutMs: optionalInteger(
       provider.requestTimeoutMs,
       existing?.requestTimeoutMs ?? providerDefaults.requestTimeoutMs,
       1,
+      MAX_TIMEOUT_MS,
     ),
     shutdownTimeoutMs: optionalInteger(
       provider.shutdownTimeoutMs,
       existing?.shutdownTimeoutMs ?? providerDefaults.shutdownTimeoutMs,
       1,
+      MAX_TIMEOUT_MS,
     ),
     stderrTailBytes: optionalInteger(
       provider.stderrTailBytes,
@@ -429,6 +438,9 @@ function requireBoolean(value: unknown, path: string): boolean {
   if (typeof value !== 'boolean') throw new Error(`${path} must be a boolean`);
   return value;
 }
+
+// Node's timers fire after 1 ms if the delay is larger than a signed 32-bit integer.
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 function requireInteger(value: unknown, path: string, min: number, max = Number.MAX_SAFE_INTEGER): number {
   if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) {
